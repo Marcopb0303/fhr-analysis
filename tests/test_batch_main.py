@@ -7,6 +7,7 @@ from analyze import main as entry
 
 def configure(monkeypatch, tmp_path, batch):
     calls = []
+    monkeypatch.setattr(entry, "FUNET_MODEL", "funet-v29")
     monkeypatch.setattr(entry, "PROJECT_DIR", str(tmp_path))
     monkeypatch.setattr(entry, "DATA_ROOT", tmp_path / "data")
     monkeypatch.setattr(entry, "DATA_DIR", str(tmp_path / "single"))

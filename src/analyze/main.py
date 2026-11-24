@@ -51,9 +51,9 @@ DATA_ROOT = Path(PROJECT_DIR) / "Banner_data/Banner_test_20251220"
 DATA_DIR = str(DATA_ROOT / PATIENT)
 
 # False runs PATIENT; True runs each quoted patient ID below, using WINDOW.
-batch_all_patients = False
+batch_all_patients = True
 list_of_patients = ["PT12_2", "PT17", "PT18_2" , "PT18_3" , "PT19_1", "PT20", "PT21", "PT22_1", "PT22_2","PT23" ]
-FUNET_MODEL = "funet-v29"  # Or "funet-v74": run exactly one version.
+FUNET_MODEL = "funet-v74"  # Choose "funet-v29" or "funet-v74"; run one version.
 FUNET_FIBERS = ["1B", "2A", "2B"]
 RUN_FUNET = True
 RUN_NEOSSNET = True
@@ -68,10 +68,10 @@ PATIENT_DEMOD = {
     "PT18_2": ("2D", (195.0, 215.0)),
     "PT18_3": ("2B", (180.0, 190.0)),
     "PT19_1": ("2C", (220.0, 240.0)),
-    "PT20": ("1B", (200.0, 230.0)),
+    "PT20": ("2B", (205.0, 230.0)),
     "PT21": ("2C", (195.0, 225.0)),
-    "PT22_1": ("1B", (200.0, 230.0)),
-    "PT22_2": ("1B", (200.0, 230.0)),
+    "PT22_1": ("2D", (200.0, 230.0)),
+    "PT22_2": ("2D", (200.0, 230.0)),
     "PT23": ("1B", (200.0, 230.0)),
 }
 DEMOD_LOWPASS_HZ = 25.0
