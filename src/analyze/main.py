@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from analyze.demodulation_runner import run_demodulation_pipeline
+
 from analyze.anc import fetal_anc
 from analyze.data import FiberData, load_data, windowed, use_fiber, load_no_chest_data
 from analyze.evaluate import evaluate, combine_evaluations, plot_evaluation
@@ -44,6 +46,12 @@ WINDOW = 0, 4*60
 # WINDOW = 0, 40
 # WINDOW = 0, 20
 DATA_DIR = f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/{PATIENT}"
+
+# Carrier demodulation uses the same patient/window and HR reports as FUNet.
+RUN_DEMODULATION = True
+DEMOD_FIBER = "1B"
+DEMOD_BAND_HZ = (200.0, 230.0)
+DEMOD_LOWPASS_HZ = 25.0
 
 
 def ica():
@@ -238,6 +246,12 @@ def main():
     # run_funet_no_sot(
     #     PATIENT, WINDOW, DATA_DIR,
     # )
+    if RUN_DEMODULATION:
+        run_demodulation_pipeline(
+            PATIENT, WINDOW, DATA_DIR, fiber=DEMOD_FIBER,
+            bandpass_hz=DEMOD_BAND_HZ, baseband_hz=DEMOD_LOWPASS_HZ,
+        )
+
     run_funet_pipeline(
         PATIENT,
         WINDOW,

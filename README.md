@@ -198,3 +198,69 @@ above** (`analyze`, `beat_app`, `rtmon`, `fhr_bin`, `common`, `funet`, `ssnet`,
 `analyze/funet_pipeline.py` (not `funet.py`) and `fhr_bin/plots/` (not
 `fhr_bin/analyze/`). One dormant case is left, `src/analyze/hr/utils.py`, which
 would shadow `utils` if anything in that directory were ever run as a script.
+
+## Carrier demodulation alongside FUNet
+
+`src/analyze/main.py` now calls `run_demodulation_pipeline` before the existing
+FUNet call when `RUN_DEMODULATION = True`. Set `DEMOD_FIBER`, `DEMOD_BAND_HZ`,
+and `DEMOD_LOWPASS_HZ` beside `PATIENT`/`WINDOW`. Defaults are fiber `1B`,
+200–230 Hz acoustic bandpass, and 25 Hz baseband low-pass. The branch's existing
+model selections and commented model calls are retained.
+
+After `poetry install` registers the new console entry point:
+
+```bash
+poetry run main
+# Or just the DSP experiment, with terminal arguments:
+poetry run demodulation --patient PT18_3 --start 0 --end 1200 \
+  --fiber 1B --band-low 200 --band-high 230 --lowpass 25
+# Equivalent without the console entry point:
+poetry run python -m analyze.demodulation_runner --patient PT18_3 --end 1200
+```
+
+`--data-dir` overrides the recording directory; `--out` selects a separate
+experiment output directory. Both `1B` and `belly_1B` are accepted. Use separate
+output directories when comparing parameter choices; repeated runs overwrite
+reports. No checkpoint is needed for the DSP path, but the normal project
+imports/dependencies and NeoSSNet submodule must be available.
+
+The runner reuses this branch's `analyze.demodulate` two-pass carrier estimation,
+Butterworth bandpass and I/Q low-pass, plus its envelope-aware v7 detector.
+Three branches run on the same window: `bandpass_control` (v7 on acoustics),
+`envelope_aware` (v7 on amplitude without Shannon extraction), and `non_aware`
+(ordinary v7 on amplitude). Output is `.out/<patient>/demodulation/`, with
+`run.json` parameters/carrier estimates, `demodulation_activity.png`, and one
+report directory per branch. The activity image downsamples only for display;
+detection and HR statistics use the full signal/beat arrays.
+
+### Shared scoring contract
+
+The standard FUNet, TSLNet, PALNet and NeoSSNet runners and the new DSP branches
+call `analyze.report_hr.report_hr`. Existing optional no-SOT/belly-machine and
+classical runners retain their previous behavior.
+
+- `hr_comparison.png` and `evaluation_v3.png`: original reference times.
+- `hr_comparison_corrected.png` and `corrected/evaluation_v3.png`: the same
+  dropout-corrected reference times, using `nst_dropouts.csv` if available.
+- `hr_metrics.json`: fetal zero-lag Pearson R/MAE and lag-searched evaluation
+  scores, raw and corrected, with the scoring settings and log-presence flag.
+
+The plot statistic uses the existing 4 Hz grid and 20-beat HR smoothing.
+Evaluator v3 uses its existing 50 Hz grid, 5-beat correlation smoothing and
+±5-second lag search; its display smoothing is 20 beats. These remain distinct
+metrics. Missing dropout logs leave the corrected reference unchanged. Reference
+microphone detection is standard v7, with the same pre-detection windowing as
+the standard ML runners. Out-of-window reference support is not added here.
+
+This ports the demodulation signal path and its three controls, not the old
+Plotly HTML exporter, optional HR outlier masking, or reference-driven band
+optimization. The shared reports deliberately apply the same HR processing to
+DSP and ML. Changing band/fiber settings is explicit through main.py or the CLI.
+For a fair comparison use the same patient/window, source recordings and dropout
+log, and compare raw with raw or corrected with corrected. Model-specific beat
+detectors remain part of each method.
+
+Tests: `poetry run pytest tests/test_demodulation_runner.py -q`. They cover a
+known modulated carrier, invalid selection/bands, corrected-reference scoring
+without mutating the original beats, and all three branches on a synthetic
+on-disk recording.
