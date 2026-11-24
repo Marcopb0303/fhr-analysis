@@ -264,3 +264,50 @@ Tests: `poetry run pytest tests/test_demodulation_runner.py -q`. They cover a
 known modulated carrier, invalid selection/bands, corrected-reference scoring
 without mutating the original beats, and all three branches on a synthetic
 on-disk recording.
+
+### Single-patient and batch comparison
+
+Edit `src/analyze/main.py`, then run `poetry run main` from this checkout:
+
+```python
+batch_all_patients = False  # True selects list_of_patients instead of PATIENT
+list_of_patients = ["PT12_2", "PT17"]
+FUNET_MODELS = ["funet-v29", "funet-v74"]
+FUNET_FIBERS = ["1B", "2A", "2B"]
+DEMOD_FIBER = "1B"  # custom fiber/band, shared by all selected patients
+DEMOD_BAND_HZ = (200.0, 230.0)
+DEMOD_LOWPASS_HZ = 25.0
+```
+
+`WINDOW` applies to every selected patient. Batch data paths are `DATA_ROOT / patient`;
+for a single patient, `DATA_DIR` remains available as an override. Patient IDs must
+be quoted strings and match the data directory names. The list is user-configured,
+not an automatic scan. `RUN_FUNET`, `RUN_NEOSSNET`, and `RUN_DEMODULATION` enable
+or disable method groups for either mode.
+
+Both modes run FUNet v29 and v74, NeoSSNet v12, and two DSP configurations. The fixed
+control uses fiber 1B and 200–230 Hz; the custom configuration uses `DEMOD_FIBER`
+and `DEMOD_BAND_HZ`. Each DSP configuration runs bandpass control, envelope-aware
+and non-aware detection. The current custom defaults equal the control: change
+them to your intended comparison pair. All methods use the shared HR reports.
+
+Outputs are separated under `.out/<patient>/`:
+
+- `funet-v29/`, `funet-v74/`, and `neossnet/`
+- `demodulation/control_1B_200_230/` and `demodulation/custom/`, each containing
+  `bandpass_control/`, `envelope_aware/`, and `non_aware/`
+
+`.out/batch_summary.json` records successes and exceptions for the most recent
+invocation, including patient and window. Failed methods do not stop subsequent
+methods or patients; the command exits with status 1 if any failed. Re-running a
+patient replaces that patient's reports in these output directories. DSP metadata
+in each configuration's `run.json` records its actual fiber/band settings.
+
+In this sparse worktree, v29 and v74 model directories and NeoSSNet v12 inference
+files have been extracted locally. FUNet v29 uses `fetal-config.yaml`; v74 uses
+`config.yaml`. The runner selects the matching configuration explicitly for each
+checkpoint. If reapplying sparse checkout removes these model files, restore them:
+
+```sh
+git restore --source=HEAD --worktree --ignore-skip-worktree-bits -- lib/funet/models/funet-v29 lib/funet/models/funet-v74 lib/tune-ssnet/models/tuned-model-v12/model.yaml lib/tune-ssnet/models/tuned-model-v12/model_best.pt
+```

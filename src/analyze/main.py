@@ -1,3 +1,5 @@
+import json
+import traceback
 from pathlib import Path
 
 from analyze.demodulation_runner import run_demodulation_pipeline
@@ -45,7 +47,16 @@ WINDOW = 0, 4*60
 # WINDOW = 125, 170
 # WINDOW = 0, 40
 # WINDOW = 0, 20
-DATA_DIR = f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/{PATIENT}"
+DATA_ROOT = Path(PROJECT_DIR) / "Banner_data/Banner_test_20251220"
+DATA_DIR = str(DATA_ROOT / PATIENT)
+
+# False runs PATIENT; True runs each quoted patient ID below, using WINDOW.
+batch_all_patients = False
+list_of_patients = ["PT12_2", "PT17"]
+FUNET_MODELS = ["funet-v29", "funet-v74"]
+FUNET_FIBERS = ["1B", "2A", "2B"]
+RUN_FUNET = True
+RUN_NEOSSNET = True
 
 # Carrier demodulation uses the same patient/window and HR reports as FUNet.
 RUN_DEMODULATION = True
@@ -240,114 +251,47 @@ def run_raw_bandpass_no_sot():
 # - mark both s1 / s2 on impulses
 
 def main():
-    """Whichever runs are currently uncommented below. Exposed as the `main`
-    console script so `poetry run main` does the same thing as running this file."""
-    # for fibers in (["1B", "2A"],["2A", "2B"],["2B", "1B"]):
-    # run_funet_no_sot(
-    #     PATIENT, WINDOW, DATA_DIR,
-    # )
-    if RUN_DEMODULATION:
-        run_demodulation_pipeline(
-            PATIENT, WINDOW, DATA_DIR, fiber=DEMOD_FIBER,
-            bandpass_hz=DEMOD_BAND_HZ, baseband_hz=DEMOD_LOWPASS_HZ,
-        )
-
-    run_funet_pipeline(
-        PATIENT,
-        WINDOW,
-        DATA_DIR,
-    )
-    # run_palnet_pipeline(
-    #     PATIENT,
-    #     WINDOW,
-    #     DATA_DIR,
-    # )
-    # run_tslnet_pipeline(
-    #     PATIENT,
-    #     WINDOW,
-    #     DATA_DIR,
-    # )
-    # run_neossnet_pipeline(
-    #     PATIENT,
-    #     WINDOW,
-    #     DATA_DIR,
-    # )
-    # run_raw_bandpass()
-    # run_funet_pipeline(
-    #     PATIENT,
-    #     WINDOW,
-    #     DATA_DIR,
-    # )
-
-    # w = (30, 90)
-    # pat = "5ch_belly_machine_1"
-    # run_funet_belly_machine(
-    #     "%s" % pat,
-    #     w,
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/%s" % pat
-    # )
-    # pat = "5ch_belly_machine_1"
-    # run_funet_belly_machine(
-    #     "%s" % pat,
-    #     w,
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/%s" % pat
-    # )
-
-    # run_neossnet_belly_machine(
-    #     f"%s" % pat,
-    #     w,
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/%s" % pat
-    # )
-
-    # run_neossnet_belly_machine(
-    #     f"5ch_belly_machine_2",
-    #     w,
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/5ch_belly_machine_2"
-    # )
-    # run_funet_belly_machine(
-    #     "belly_machine_2_3",
-    #     (30, 60),
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/belly_machine_2_3"
-    # )
-    # run_neossnet_on_nst(
-    #     f"belly_machine (CONTROL)",
-    #     (30, 90),
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/PT12_2"
-    # )
-    #
-    # for i in range(0, 6):
-    #     run_neossnet_belly_machine(
-    #         f"belly_machine_3_{i + 1}",
-    #         (30, 90),
-    #         f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/belly_machine_3_{i + 1}"
-    #     )
-
-    # for i in range(0, 4):
-    #     run_neossnet_belly_machine(
-    #         f"July9_{i + 1}",
-    #         (30, 90),
-    #         f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/July9_{i + 1}"
-    #     )
-
-    # run_neossnet_belly_machine(
-    #     "belly_machine_2_3",
-    #     (30, 60),
-    #     f"{PROJECT_DIR}/Banner_data/Banner_test_20251220/belly_machine_2_3"
-    # )
-
-    # run_funet_pipeline(
-    #     patient=PATIENT,
-    #     window=WINDOW,
-    #     datadir=DATA_DIR
-    # )
-
-    # run_neossnet_no_sot(
-    #     PATIENT,
-    #     WINDOW,
-    #     DATA_DIR
-    # )
-
-    # run_raw_bandpass_no_sot()
+    """Run the same comparison suite for one patient or the configured list."""
+    patients = list_of_patients if batch_all_patients else [PATIENT]
+    if not patients:
+        raise ValueError("list_of_patients must not be empty in batch mode")
+    summary = []
+    summary_path = Path(PROJECT_DIR) / ".out" / "batch_summary.json"
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    for patient in patients:
+        datadir = str(DATA_ROOT / patient) if batch_all_patients else DATA_DIR
+        jobs = []
+        if RUN_FUNET:
+            for model in FUNET_MODELS:
+                jobs.append((model, run_funet_pipeline, dict(
+                    fibers=FUNET_FIBERS, model_name=model)))
+        if RUN_NEOSSNET:
+            jobs.append(("neossnet", run_neossnet_pipeline, {}))
+        if RUN_DEMODULATION:
+            # Each configuration produces bandpass_control, envelope_aware,
+            # and non_aware using the same plotting and evaluation functions.
+            for name, fiber, band in (
+                ("control_1B_200_230", "1B", (200.0, 230.0)),
+                ("custom", DEMOD_FIBER, DEMOD_BAND_HZ),
+            ):
+                jobs.append((name, run_demodulation_pipeline, dict(
+                    fiber=fiber, bandpass_hz=band, baseband_hz=DEMOD_LOWPASS_HZ,
+                    out=Path(PROJECT_DIR) / ".out" / patient / "demodulation" / name)))
+        for name, runner, kwargs in jobs:
+            record = dict(patient=patient, method=name, window=list(WINDOW))
+            print(f"\n=== {patient}: {name} ===", flush=True)
+            try:
+                runner(patient, WINDOW, datadir, **kwargs)
+                record["status"] = "ok"
+            except Exception as error:
+                record.update(status="failed", error=f"{type(error).__name__}: {error}")
+                traceback.print_exc()
+            summary.append(record)
+            summary_path.write_text(json.dumps(summary, indent=2) + "\n")
+    failed = sum(row["status"] == "failed" for row in summary)
+    print(f"Completed {len(summary)} runs; {failed} failed. Summary: {summary_path}")
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

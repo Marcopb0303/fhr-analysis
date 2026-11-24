@@ -147,13 +147,23 @@ def _plot_beats(out: Path, activity: Audio, beat_times) -> None:
     print(f"[funet] saved beats plot -> {out / 'funet_beats.png'}")
 
 
-def run_funet_pipeline(patient, window, datadir, fibers=["1B", "2A", "2B"]):
+def run_funet_pipeline(patient, window, datadir, fibers=("1B", "2A", "2B"), *, model_name=None):
     """End-to-end: load fibers -> window -> FUNet beat activity -> beats + HR plots.
 
     ``fiber_names`` are the abdomen fibers to feed the model, in the order it was
     trained on (e.g. ["2D", "2C", "2B"] for a 3-channel model).
     """
-    out_path = Path(f"{PROJECT_DIR}.out/{patient}/funet/")
+    config_path, checkpoint = FUNET_CONFIG, FUNET_MODEL_PATH
+    if model_name is not None:
+        model_dir = Path(PROJECT_DIR) / "lib/funet/models" / model_name
+        config_path = model_dir / "config.yaml"
+        if not config_path.is_file():
+            config_path = model_dir / "fetal-config.yaml"
+        checkpoint = model_dir / "model_best.pt"
+        for path in (config_path, checkpoint):
+            if not Path(path).is_file():
+                raise FileNotFoundError(f"Missing FUNet model file: {path}")
+    out_path = Path(PROJECT_DIR) / ".out" / patient / (model_name or "funet")
     out_path.mkdir(parents=True, exist_ok=True)
 
     sot_pipe = Pipeline([
@@ -168,10 +178,10 @@ def run_funet_pipeline(patient, window, datadir, fibers=["1B", "2A", "2B"]):
         windowed(window[0], window[1]),
         # FiberData.apply(bp(*(100, 300), "butter")),
         # FiberData.apply(normalize),
-        use_funet(out_path, fibers),
+        use_funet(out_path, fibers, config_path=config_path, checkpoint=checkpoint),
         fiber_beats(v2_beat_detector, out_path),
         report_hr(sot, Path(datadir) / NST_DRIFT_LOG_FILE, out_path)
-    ], f"{PROJECT_DIR}/.out/{patient}/funet/cache/", play_sound=False)
+    ], str(out_path / "cache"), play_sound=False)
 
     return pipe.process(datadir)
 
