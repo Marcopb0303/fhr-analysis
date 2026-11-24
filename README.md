@@ -270,44 +270,53 @@ on-disk recording.
 Edit `src/analyze/main.py`, then run `poetry run main` from this checkout:
 
 ```python
-batch_all_patients = False  # True selects list_of_patients instead of PATIENT
-list_of_patients = ["PT12_2", "PT17"]
-FUNET_MODELS = ["funet-v29", "funet-v74"]
-FUNET_FIBERS = ["1B", "2A", "2B"]
-DEMOD_FIBER = "1B"  # custom fiber/band, shared by all selected patients
-DEMOD_BAND_HZ = (200.0, 230.0)
-DEMOD_LOWPASS_HZ = 25.0
+batch_all_patients = True  # False runs only PATIENT
+list_of_patients = ["PT17", "PT18_2"]
+FUNET_MODEL = "funet-v29"  # Or "funet-v74", exactly one version per run
+PATIENT_DEMOD = {
+    "PT17": ("1B", (210.0, 230.0)),
+    "PT18_2": ("2D", (195.0, 215.0)),
+}
+TABLE_REFERENCE = "raw"  # Or "corrected"
 ```
 
-`WINDOW` applies to every selected patient. Batch data paths are `DATA_ROOT / patient`;
-for a single patient, `DATA_DIR` remains available as an override. Patient IDs must
-be quoted strings and match the data directory names. The list is user-configured,
-not an automatic scan. `RUN_FUNET`, `RUN_NEOSSNET`, and `RUN_DEMODULATION` enable
-or disable method groups for either mode.
+The full dictionary in main contains the nine supplied patient-specific pairs.
+Add an entry for every other patient you select (including PT12_2). An unspecified
+pair fails only the specialized DSP run; the fixed control and ML methods still
+run. It is never silently replaced with the control settings.
 
-Both modes run FUNet v29 and v74, NeoSSNet v12, and two DSP configurations. The fixed
-control uses fiber 1B and 200–230 Hz; the custom configuration uses `DEMOD_FIBER`
-and `DEMOD_BAND_HZ`. Each DSP configuration runs bandpass control, envelope-aware
-and non-aware detection. The current custom defaults equal the control: change
-them to your intended comparison pair. All methods use the shared HR reports.
+`WINDOW` applies to every patient. Batch paths are `DATA_ROOT / patient`; single
+patient mode uses `DATA_DIR`. IDs must be quoted directory names. Both modes run
+one selected FUNet version, NeoSSNet v12, TSLNet v9, and two DSP configurations.
+`RUN_FUNET`, `RUN_NEOSSNET`, `RUN_TSLNET`, and `RUN_DEMODULATION` toggle these groups.
+TSLNet also requires its configured TimesFM backbone (download/cache), as in the
+original runner.
 
-Outputs are separated under `.out/<patient>/`:
+The fixed control always uses 1B, 200–230 Hz; the specialized configuration uses
+that patient's dictionary entry. Both run bandpass, envelope-aware and non-aware
+detection. `DEMOD_LOWPASS_HZ` applies to both demodulation configurations.
 
-- `funet-v29/`, `funet-v74/`, and `neossnet/`
-- `demodulation/control_1B_200_230/` and `demodulation/custom/`, each containing
-  `bandpass_control/`, `envelope_aware/`, and `non_aware/`
+The final CLI table has patient columns with specialized fiber/band headers and
+nine method rows: the six DSP results, FUNet, NeoSSNet and TSLNet. It uses the
+shared HR plot's Pearson R (`scores.raw.pearson_r` by default), not the
+lag-optimized `best_corr`. Set `TABLE_REFERENCE = "corrected"` to consistently
+use dropout-corrected reference results instead. No values are copied from a
+previous run or the example table. Undefined correlations, missing configurations
+and failed runs appear as `N/A`.
 
-`.out/batch_summary.json` records successes and exceptions for the most recent
-invocation, including patient and window. Failed methods do not stop subsequent
-methods or patients; the command exits with status 1 if any failed. Re-running a
-patient replaces that patient's reports in these output directories. DSP metadata
-in each configuration's `run.json` records its actual fiber/band settings.
+Outputs are separated under `.out/<patient>/`: `funet-v29/` (or `funet-v74/`),
+`neossnet/`, `tslnet/`, and `demodulation/{control_1B_200_230,custom}/`. Each DSP
+folder contains `bandpass_control/`, `envelope_aware/`, and `non_aware/`.
+Re-running a patient replaces reports in those folders. `run.json` records each
+DSP configuration. `.out/batch_summary.json` records run status and errors;
+`.out/correlation_table.txt` saves the final CLI table. Both summarize the latest
+invocation. Failures do not stop remaining methods/patients, but the command exits
+with status 1 if any run failed.
 
-In this sparse worktree, v29 and v74 model directories and NeoSSNet v12 inference
-files have been extracted locally. FUNet v29 uses `fetal-config.yaml`; v74 uses
-`config.yaml`. The runner selects the matching configuration explicitly for each
-checkpoint. If reapplying sparse checkout removes these model files, restore them:
+In this sparse checkout the requested FUNet checkpoints, NeoSSNet v12 inference
+files, and TSLNet v9 head/config have been extracted. If reapplying sparse checkout
+removes them, restore them with:
 
 ```sh
-git restore --source=HEAD --worktree --ignore-skip-worktree-bits -- lib/funet/models/funet-v29 lib/funet/models/funet-v74 lib/tune-ssnet/models/tuned-model-v12/model.yaml lib/tune-ssnet/models/tuned-model-v12/model_best.pt
+git restore --source=HEAD --worktree --ignore-skip-worktree-bits -- lib/funet/models/funet-v29 lib/funet/models/funet-v74 lib/tune-ssnet/models/tuned-model-v12/model.yaml lib/tune-ssnet/models/tuned-model-v12/model_best.pt lib/tslnet/models/tslnet-v9/config.yaml lib/tslnet/models/tslnet-v9/model_best.pt
 ```

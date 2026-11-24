@@ -52,16 +52,28 @@ DATA_DIR = str(DATA_ROOT / PATIENT)
 
 # False runs PATIENT; True runs each quoted patient ID below, using WINDOW.
 batch_all_patients = False
-list_of_patients = ["PT12_2", "PT17"]
-FUNET_MODELS = ["funet-v29", "funet-v74"]
+list_of_patients = ["PT12_2", "PT17", "PT18_2" , "PT18_3" , "PT19_1", "PT20", "PT21", "PT22_1", "PT22_2","PT23" ]
+FUNET_MODEL = "funet-v29"  # Or "funet-v74": run exactly one version.
 FUNET_FIBERS = ["1B", "2A", "2B"]
 RUN_FUNET = True
 RUN_NEOSSNET = True
+RUN_TSLNET = True
+TABLE_REFERENCE = "raw"  # "raw" or "corrected"; plot Pearson R, without lag search.
 
 # Carrier demodulation uses the same patient/window and HR reports as FUNet.
 RUN_DEMODULATION = True
-DEMOD_FIBER = "1B"
-DEMOD_BAND_HZ = (200.0, 230.0)
+# Missing entries are reported as unavailable, never replaced with the control.
+PATIENT_DEMOD = {
+    "PT17": ("1B", (210.0, 230.0)),
+    "PT18_2": ("2D", (195.0, 215.0)),
+    "PT18_3": ("2B", (180.0, 190.0)),
+    "PT19_1": ("2C", (220.0, 240.0)),
+    "PT20": ("1B", (200.0, 230.0)),
+    "PT21": ("2C", (195.0, 225.0)),
+    "PT22_1": ("1B", (200.0, 230.0)),
+    "PT22_2": ("1B", (200.0, 230.0)),
+    "PT23": ("1B", (200.0, 230.0)),
+}
 DEMOD_LOWPASS_HZ = 25.0
 
 
@@ -255,6 +267,13 @@ def main():
     patients = list_of_patients if batch_all_patients else [PATIENT]
     if not patients:
         raise ValueError("list_of_patients must not be empty in batch mode")
+    if TABLE_REFERENCE not in ("raw", "corrected"):
+        raise ValueError("TABLE_REFERENCE must be raw or corrected")
+    from analyze.comparison_table import comparison_rows, collect_scores, print_table
+    from analyze.constants import FETAL_MODEL, TSLNET_MODEL
+    rows = comparison_rows(FUNET_MODEL, FETAL_MODEL, TSLNET_MODEL,
+                           RUN_FUNET, RUN_NEOSSNET, RUN_TSLNET, RUN_DEMODULATION)
+    scores = {}
     summary = []
     summary_path = Path(PROJECT_DIR) / ".out" / "batch_summary.json"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -262,17 +281,18 @@ def main():
         datadir = str(DATA_ROOT / patient) if batch_all_patients else DATA_DIR
         jobs = []
         if RUN_FUNET:
-            for model in FUNET_MODELS:
-                jobs.append((model, run_funet_pipeline, dict(
-                    fibers=FUNET_FIBERS, model_name=model)))
+            jobs.append((FUNET_MODEL, run_funet_pipeline, dict(
+                fibers=FUNET_FIBERS, model_name=FUNET_MODEL)))
         if RUN_NEOSSNET:
             jobs.append(("neossnet", run_neossnet_pipeline, {}))
+        if RUN_TSLNET:
+            jobs.append(("tslnet", run_tslnet_pipeline, {}))
         if RUN_DEMODULATION:
             # Each configuration produces bandpass_control, envelope_aware,
             # and non_aware using the same plotting and evaluation functions.
             for name, fiber, band in (
                 ("control_1B_200_230", "1B", (200.0, 230.0)),
-                ("custom", DEMOD_FIBER, DEMOD_BAND_HZ),
+                ("custom", *PATIENT_DEMOD.get(patient, (None, None))),
             ):
                 jobs.append((name, run_demodulation_pipeline, dict(
                     fiber=fiber, bandpass_hz=band, baseband_hz=DEMOD_LOWPASS_HZ,
@@ -281,13 +301,24 @@ def main():
             record = dict(patient=patient, method=name, window=list(WINDOW))
             print(f"\n=== {patient}: {name} ===", flush=True)
             try:
+                if name == "custom" and kwargs["fiber"] is None:
+                    raise ValueError(f"Add {patient!r} to PATIENT_DEMOD with its specialized fiber/band")
+                # Remove only old metric files for this job so failed/partial runs
+                # cannot appear in the table as successful previous results.
+                destinations = {label: Path(PROJECT_DIR) / ".out" / patient / relative
+                                for label, job, relative in rows if job == name}
+                for directory in destinations.values():
+                    (directory / "hr_metrics.json").unlink(missing_ok=True)
                 runner(patient, WINDOW, datadir, **kwargs)
+                scores.update(collect_scores(patient, destinations, TABLE_REFERENCE))
                 record["status"] = "ok"
             except Exception as error:
                 record.update(status="failed", error=f"{type(error).__name__}: {error}")
                 traceback.print_exc()
             summary.append(record)
             summary_path.write_text(json.dumps(summary, indent=2) + "\n")
+    table_text = print_table(patients, PATIENT_DEMOD, rows, scores, TABLE_REFERENCE)
+    (summary_path.parent / "correlation_table.txt").write_text(table_text + "\n")
     failed = sum(row["status"] == "failed" for row in summary)
     print(f"Completed {len(summary)} runs; {failed} failed. Summary: {summary_path}")
     if failed:
