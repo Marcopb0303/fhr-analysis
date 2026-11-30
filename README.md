@@ -1,3 +1,5 @@
+For the current nine-pipeline workflow, beat detection, computations, and three output tables, see [PIPELINE_GUIDE.md](PIPELINE_GUIDE.md).
+
 # fhr-analysis
 
 Fetal heart rate (FHR) extraction and evaluation from Banner chest/abdomen
@@ -285,7 +287,7 @@ Add an entry for every other patient you select (including PT12_2). An unspecifi
 pair fails only the specialized DSP run; the fixed control and ML methods still
 run. It is never silently replaced with the control settings.
 
-`WINDOW` applies to every patient. Batch paths are `DATA_ROOT / patient`; single
+`WINDOW` is the fallback for patients without a window override. Batch paths are `DATA_ROOT / patient`; single
 patient mode uses `DATA_DIR`. IDs must be quoted directory names. Both modes run
 one selected FUNet version, NeoSSNet v12, TSLNet v9, and two DSP configurations.
 `RUN_FUNET`, `RUN_NEOSSNET`, `RUN_TSLNET`, and `RUN_DEMODULATION` toggle these groups.
@@ -320,3 +322,58 @@ removes them, restore them with:
 ```sh
 git restore --source=HEAD --worktree --ignore-skip-worktree-bits -- lib/funet/models/funet-v29 lib/funet/models/funet-v74 lib/tune-ssnet/models/tuned-model-v12/model.yaml lib/tune-ssnet/models/tuned-model-v12/model_best.pt lib/tslnet/models/tslnet-v9/config.yaml lib/tslnet/models/tslnet-v9/model_best.pt
 ```
+
+### Intermediate cache storage
+
+`Pipeline` now runs in memory by default (`cache_enabled=False`), avoiding large
+intermediate audio pickle files. It does not read or write cache metadata in this
+mode, so interrupted cache files cannot block a rerun. Stage-generated plots and
+metrics are still saved normally. Developers can explicitly opt into disk caching
+with `Pipeline(..., cache_enabled=True)` when sufficient disk space is available.
+
+### Patient-specific windows
+
+Add an optional third item to each `PATIENT_DEMOD` entry:
+
+```python
+PATIENT_DEMOD = {
+    "PT17": ("1B", (210.0, 230.0), (0, 1200)),
+    "PT18_2": ("2D", (195.0, 215.0), (30, 900)),
+    "PT18_3": ("2B", (180.0, 190.0)),  # Uses global WINDOW
+}
+```
+
+These example windows are illustrative; enter the desired interval for each
+recording. In both batch and single-patient mode, the resolved window applies to
+all enabled ML and DSP methods, including the fixed control. It is shown in the
+table headers and recorded in `run_settings.json` and `batch_summary.json`.
+Invalid intervals are rejected before starting any patient. Existing two-item
+entries remain supported. Output folders remain the same, so rerunning a patient
+with a new window replaces its earlier reports.
+
+### MAE comparison table
+
+Each invocation now prints both the Pearson R table and an MAE table (bpm), with
+the same pipeline rows, patient columns, and resolved windows. The MAE values
+come directly from the shared plots’ `hr_metrics.json`, using `TABLE_REFERENCE`
+for both tables. The additional table is saved to `.out/mae_table.txt`. Failed
+or undefined results remain `N/A`; earlier runs are not silently reused.
+
+### Specialized-bandpass patient statistics
+
+`list_of_patients = list(PATIENT_DEMOD)` includes every active dictionary entry
+in batch mode; commented entries are excluded. Single-patient mode still uses PATIENT.
+
+The third CLI table, saved to `.out/patient_statistics.txt`, has statistics as
+rows and patients as columns. It uses only the current run's specialized bandpass
+output, selected according to `TABLE_REFERENCE`. Rows include the configured
+fiber/band, sensor-overlap duration, detector beat counts before HR gating,
+fiber/NST HR means and medians, mean signed HR difference, sample SD of paired HR
+differences, and the existing plot MAE. HR levels are summarized over each side's
+own plotted HR samples; differences use the plots' common 4 Hz grid. These are
+HR statistics in bpm, not acoustic amplitude statistics. Duration is actual
+sensor overlap and must not be interpreted as valid-HR coverage.
+
+The table requires a new run to generate the additional fields. If demodulation
+is disabled or the specialized run fails, its measurements show N/A; configured
+fiber/band remain visible. Reports do not search for or certify an optimal pair.

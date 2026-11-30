@@ -82,3 +82,91 @@ def test_table_uses_selected_pearson_not_best_corr(tmp_path, capsys):
     assert collect_scores("PT17", {label: tmp_path}, "corrected")[label, "PT17"] == 0.78
     text = print_table(["PT17"], {"PT17": ("1B", (210., 230.))}, rows, values, "raw")
     assert "-0.15" in text and "210-230 Hz" in text and "N/A" in text
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_disabled_demodulation_skips_calls_and_rows(monkeypatch, tmp_path, batch):
+    calls = configure(monkeypatch, tmp_path, batch)
+    monkeypatch.setattr(entry, "RUN_DEMODULATION", False)
+    entry.main()
+    assert len(calls) == (6 if batch else 3)
+    assert all(call[0] != "run_demodulation_pipeline" for call in calls)
+    text = (tmp_path / ".out/correlation_table.txt").read_text()
+    assert "Envelope-aware" not in text
+    assert "Envelope-non-aware" not in text
+    assert "Bandpass (" not in text
+    settings = json.loads((tmp_path / ".out/run_settings.json").read_text())
+    assert settings["flags"]["RUN_DEMODULATION"] is False
+
+
+def test_quoted_false_rejected(monkeypatch, tmp_path):
+    calls = configure(monkeypatch, tmp_path, True)
+    monkeypatch.setattr(entry, "RUN_DEMODULATION", "False")
+    with pytest.raises(TypeError, match="without quotes"):
+        entry.main()
+    assert calls == []
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_patient_window_applies_to_every_method(monkeypatch, tmp_path, batch):
+    calls = configure(monkeypatch, tmp_path, batch)
+    monkeypatch.setattr(entry, "WINDOW", (0, 1200))
+    monkeypatch.setattr(entry, "PATIENT_DEMOD", {
+        "PT12_2": ("1B", (200., 225.), (10, 660)),
+        "PT17": ("2C", (210., 230.)),
+        "PT14_3": ("2D", (195., 215.), (20, 450)),
+    })
+    entry.main()
+    expected = {"PT12_2": (10, 660), "PT17": (0, 1200), "PT14_3": (20, 450)}
+    assert all(call[2] == expected[call[1]] for call in calls)
+    records = json.loads((tmp_path / ".out/batch_summary.json").read_text())
+    assert all(row["window"] == list(expected[row["patient"]]) for row in records)
+    text = (tmp_path / ".out/correlation_table.txt").read_text()
+    assert ("10-660 s" if batch else "20-450 s") in text
+
+
+@pytest.mark.parametrize("window", [(20, 10), (-1, 20), (0, float("inf")), (0,)])
+def test_invalid_window_fails_before_running(monkeypatch, tmp_path, window):
+    calls = configure(monkeypatch, tmp_path, False)
+    monkeypatch.setattr(entry, "PATIENT_DEMOD", {"PT14_3": ("1B", (200, 230), window)})
+    with pytest.raises(ValueError, match="window must"):
+        entry.main()
+    assert not calls
+
+
+def test_mae_table_reads_existing_plot_mae(tmp_path):
+    from analyze.comparison_table import collect_scores, print_table
+    (tmp_path / "hr_metrics.json").write_text(json.dumps({"scores": {
+        "raw": {"pearson_r": 0.8, "mae_bpm": 4.25},
+        "corrected": {"pearson_r": 0.9, "mae_bpm": 2.50}}}))
+    scores = collect_scores("PT17", {"method": tmp_path}, "corrected", metric="mae_bpm")
+    assert scores["method", "PT17"] == 2.50
+    text = print_table(["PT17"], {}, [("method", "job", "path")], scores,
+                       "corrected", metric="mae_bpm")
+    assert "MAE (bpm)" in text and "2.50" in text
+
+
+def test_statistics_table_is_patient_by_statistic():
+    from analyze.comparison_table import print_patient_statistics
+    text = print_patient_statistics(["PT17", "PT20"], {"PT17": ("1B", (210, 230))},
+        {"PT17": {"beats_fiber": 42, "mae_bpm": 3.25, "sd_diff_bpm": 1.5}}, "corrected")
+    assert "Statistic" in text and "specialized bandpass (corrected" in text
+    assert "42" in text and "3.25" in text and "210-230" in text and "N/A" in text
+
+
+def test_trace_summary_uses_hr_samples_and_paired_differences(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    import analyze.report_hr as report
+    fiber = np.array([100., 120., 140.])
+    nst = np.array([90., 110., 130.])
+    times = np.array([0., 1., 2.])
+    monkeypatch.setattr(report, "_current_hr_func", lambda: lambda beats, band: (times, beats))
+    source = SimpleNamespace(fetal_beats=fiber, fetal_source=SimpleNamespace(time=times))
+    ref = SimpleNamespace(mic_beats=nst, mic=SimpleNamespace(time=times))
+    stats = report.trace_summary(source, ref)
+    assert stats["beats_fiber"] == stats["beats_nst"] == 3
+    assert stats["mean_fiber_bpm"] == stats["median_fiber_bpm"] == 120
+    assert stats["mean_nst_bpm"] == 110
+    assert stats["bias_bpm"] == 10 and stats["sd_diff_bpm"] == 0
+    assert stats["duration_s"] == 2 and stats["paired_grid_points"] == 8
